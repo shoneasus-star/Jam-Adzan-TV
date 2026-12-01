@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - "Remote-Mizan-TV-APK-Fullscreen-v2.zip"
+      - "**.zip"
       - "index.html"
       - ".github/workflows/build-remote-mizan-apk.yml"
 
@@ -18,33 +18,36 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract and locate Android project
+      - name: Find Android project in uploaded ZIP
         id: project
         shell: bash
         run: |
           set -euo pipefail
-          ZIP_FILE="Remote-Mizan-TV-APK-Fullscreen-v2.zip"
-          if [ ! -f "$ZIP_FILE" ]; then
-            echo "::error::File $ZIP_FILE tidak ditemukan. index.html saja tidak dapat membangun APK."
-            exit 1
-          fi
           mkdir -p "$GITHUB_WORKSPACE/android-app"
-          unzip -q "$ZIP_FILE" -d "$GITHUB_WORKSPACE/android-app"
-          SETTINGS_FILE="$(find "$GITHUB_WORKSPACE/android-app" -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo "::error::ZIP tidak berisi proyek Android Gradle (settings.gradle). Pastikan ZIP adalah proyek Android lengkap, bukan hanya HTML."
-            find "$GITHUB_WORKSPACE/android-app" -maxdepth 3 -type f | head -80
+          FOUND=""
+          for ZIP_FILE in "$GITHUB_WORKSPACE"/*.zip; do
+            [ -f "$ZIP_FILE" ] || continue
+            CANDIDATE="$GITHUB_WORKSPACE/android-app/$(basename "$ZIP_FILE" .zip)"
+            mkdir -p "$CANDIDATE"
+            unzip -oq "$ZIP_FILE" -d "$CANDIDATE"
+            SETTINGS_FILE="$(find "$CANDIDATE" -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
+            if [ -n "$SETTINGS_FILE" ]; then
+              FOUND="$(dirname "$SETTINGS_FILE")"
+              break
+            fi
+          done
+          if [ -z "$FOUND" ]; then
+            echo "::error::Tidak ditemukan ZIP berisi proyek Android lengkap. ZIP harus memuat settings.gradle, app/build.gradle, AndroidManifest.xml, dan MainActivity.kt. index.html saja tidak dapat dibuat menjadi APK."
+            find "$GITHUB_WORKSPACE/android-app" -maxdepth 4 -type f | head -100 || true
             exit 1
           fi
-          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
-          test -f "$PROJECT_DIR/app/build.gradle" -o -f "$PROJECT_DIR/app/build.gradle.kts"
-          test -f "$PROJECT_DIR/app/src/main/AndroidManifest.xml"
-          test -f "$PROJECT_DIR/app/src/main/java/com/sultancorp/mizantvremote/MainActivity.kt"
-          mkdir -p "$PROJECT_DIR/app/src/main/assets"
-          cp "$GITHUB_WORKSPACE/index.html" "$PROJECT_DIR/app/src/main/assets/index.html"
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Proyek Android ditemukan di: $PROJECT_DIR"
+          test -f "$FOUND/app/build.gradle" -o -f "$FOUND/app/build.gradle.kts"
+          test -f "$FOUND/app/src/main/AndroidManifest.xml"
+          test -f "$FOUND/app/src/main/java/com/sultancorp/mizantvremote/MainActivity.kt"
+          mkdir -p "$FOUND/app/src/main/assets"
+          cp "$GITHUB_WORKSPACE/index.html" "$FOUND/app/src/main/assets/index.html"
+          echo "PROJECT_DIR=$FOUND" >> "$GITHUB_ENV"
+          echo "Proyek Android ditemukan: $FOUND"
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -72,10 +75,7 @@ jobs:
         run: |
           set -euo pipefail
           APK_PATH="$(find "$PROJECT_DIR" -type f -path '*/outputs/apk/debug/*.apk' -print -quit)"
-          if [ -z "$APK_PATH" ]; then
-            echo "::error::Build selesai tetapi APK debug tidak ditemukan."
-            exit 1
-          fi
+          test -n "$APK_PATH"
           echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK
